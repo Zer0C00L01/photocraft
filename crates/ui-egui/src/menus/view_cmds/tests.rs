@@ -229,6 +229,13 @@ fn dtf_dialog_reopens_on_the_remembered_values() {
     assert_eq!(values["solidity"].as_f64(), Some(80.0));
     assert_eq!(values["applyAtCanvasBounds"], true);
     assert_eq!(values["color"], json!([0.0, 1.0, 0.0]));
+
+    let before = app.session.active().unwrap().doc.channels.len();
+    confirm(&mut app, &ctx, id).unwrap();
+    let channels = &app.session.active().unwrap().doc.channels;
+    assert_eq!(channels.len(), before + 1);
+    assert_eq!(channels[before].name, "White");
+    assert!(channels[before].spot.is_some());
 }
 
 #[test]
