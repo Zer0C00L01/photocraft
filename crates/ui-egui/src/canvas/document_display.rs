@@ -5,6 +5,7 @@
 use craft::behavior::geometry::crop::normalized_angle;
 use craft::behavior::geometry::quad::Homography;
 use craft::behavior::kurbo::{Point, Rect as Rect64, Size};
+use craft::behavior::canvas::ZoomScheme;
 use craft::behavior::{CanvasView, PixelSize};
 use craft::imaging::ui::SelectionOverlay;
 use craft::ui::canvas::{
@@ -522,7 +523,7 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui, view: &mut View, 
     if !measuring && let Some(notch) = pass.ctx.data_mut(|data| data.remove_temp::<CtrlNotch>(ctrl_notch_id())) {
         view.zoom = saved_zoom;
         view.center = saved_center;
-        apply_ctrl_notch(view, pass, notch);
+        apply_ctrl_notch(view, pass, notch, &navigation);
     }
     Shown { output: canvas_output, response, guides, overlay_context }
 }
@@ -572,11 +573,11 @@ fn ctrl_notch_id() -> egui::Id {
 }
 
 /// Zooms `view` by `notch`, about the pointer, undoing the canvas's own Ctrl pan or pinch for this pass.
-fn apply_ctrl_notch(view: &mut View, pass: &CanvasPass<'_>, notch: CtrlNotch) {
+fn apply_ctrl_notch(view: &mut View, pass: &CanvasPass<'_>, notch: CtrlNotch, options: &NavigationOptions) {
     let mut canvas = view.canvas_view(pass.rect, pass.ppp, pass.flip, pass.aspect);
     let action = if notch.snap { WheelAction::SnapZoom(notch.steps) } else { WheelAction::Zoom(WheelNavigation::NOTCH.powi(notch.steps)) };
     let size = Size::new(f64::from(pass.doc.size.width), f64::from(pass.doc.size.height));
-    if WheelNavigation::apply(&mut canvas, action, notch.at, size, pass.ppp) {
+    if WheelNavigation::apply(&mut canvas, action, notch.at, size, pass.ppp, &ZoomScheme::PHOTOSHOP, options) {
         view.set_from(&canvas, pass.ppp);
     }
 }

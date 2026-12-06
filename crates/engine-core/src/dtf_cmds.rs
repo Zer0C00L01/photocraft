@@ -14,7 +14,7 @@ use photocraft_color::Color;
 use photocraft_doc::AlphaChannel;
 use serde_json::{Value, json};
 
-use crate::actions_cmds::{Action, ActionStep};
+use crate::actions_cmds::{Action, ActionStep, ActionsExt};
 use crate::commands::CommandSpec;
 use crate::{EngineError, Result, Session};
 
@@ -235,15 +235,15 @@ fn remember(s: &mut Session, params: Value) {
         prefs.dialogs.insert(CMD.into(), params.clone());
     });
     let idx =
-        s.actions.list.actions().iter().position(|a| a.name == ACTION_NAME && a.steps.len() == 1 && a.steps.first().is_some_and(|step| step.command == CMD));
+        s.actions().list.actions().iter().position(|a| a.name == ACTION_NAME && a.steps.len() == 1 && a.steps.first().is_some_and(|step| step.command == CMD));
     if let Some(idx) = idx {
-        let _ = s.actions.list.replace_step(idx, 0, ActionStep::new(CMD, params));
+        let _ = s.actions_mut().list.replace_step(idx, 0, ActionStep::new(CMD, params));
     }
 }
 
 /// The Actions panel edited the DTF step: the next dialog should open on those values.
 pub fn note_edited_step(s: &mut Session, idx: usize) {
-    let Some(action) = s.actions.list.action(idx) else { return };
+    let Some(action) = s.actions().list.action(idx) else { return };
     if action.name != ACTION_NAME || action.steps.len() != 1 {
         return;
     }
@@ -299,13 +299,13 @@ fn legacy_params(action: &Action) -> Option<Value> {
 
 /// Replaces the three-command recording at `idx` with one `image.dtf` step in the DTF set.
 fn fold_legacy(s: &mut Session, idx: usize, params: Value) {
-    let _ = s.actions.list.replace_step(idx, 0, ActionStep::new(CMD, params));
-    while s.actions.list.step_count(idx) > 1 {
-        let last = s.actions.list.step_count(idx).saturating_sub(1);
-        let _ = s.actions.list.delete_step(idx, last);
+    let _ = s.actions_mut().list.replace_step(idx, 0, ActionStep::new(CMD, params));
+    while s.actions().list.step_count(idx) > 1 {
+        let last = s.actions().list.step_count(idx).saturating_sub(1);
+        let _ = s.actions_mut().list.delete_step(idx, last);
     }
-    if s.actions.list.set_of(idx).is_none() {
-        let _ = s.actions.list.assign_set(idx, Some(SET_NAME.into()));
+    if s.actions().list.set_of(idx).is_none() {
+        let _ = s.actions_mut().list.assign_set(idx, Some(SET_NAME.into()));
     }
 }
 
@@ -313,8 +313,8 @@ fn fold_legacy(s: &mut Session, idx: usize, params: Value) {
 /// named DTF is left as the user kept it, except the old three-command recording, which
 /// becomes the one `image.dtf` step. Startup does not call this.
 pub fn ensure_preset(s: &mut Session) {
-    if let Some(idx) = s.actions.list.actions().iter().position(|a| a.name == ACTION_NAME) {
-        if let Some(params) = s.actions.list.action(idx).and_then(legacy_params) {
+    if let Some(idx) = s.actions().list.actions().iter().position(|a| a.name == ACTION_NAME) {
+        if let Some(params) = s.actions().list.action(idx).and_then(legacy_params) {
             fold_legacy(s, idx, params);
         }
         return;
@@ -322,12 +322,12 @@ pub fn ensure_preset(s: &mut Session) {
     let params = params_for_preset(s);
     let mut action = Action::new(ACTION_NAME, vec![ActionStep::new(CMD, params)]);
     action.set = Some(SET_NAME.into());
-    let _ = s.actions.list.push(action);
+    let _ = s.actions_mut().list.push(action);
 }
 
 fn install_action(s: &mut Session, _p: &Value) -> Result<Value> {
-    let had = s.actions.list.actions().iter().any(|a| a.name == ACTION_NAME);
-    let legacy = s.actions.list.actions().iter().any(|a| a.name == ACTION_NAME && legacy_params(a).is_some());
+    let had = s.actions().list.actions().iter().any(|a| a.name == ACTION_NAME);
+    let legacy = s.actions().list.actions().iter().any(|a| a.name == ACTION_NAME && legacy_params(a).is_some());
     ensure_preset(s);
     Ok(json!({"installed": !had || legacy, "name": ACTION_NAME, "set": SET_NAME}))
 }
@@ -374,7 +374,7 @@ mod tests {
     }
 
     fn first(s: &Session) -> &Action {
-        &s.actions.list.actions()[0]
+        &s.actions().list.actions()[0]
     }
 
     fn channel_at(s: &Session, x: i32, y: i32) -> f32 {
@@ -625,7 +625,7 @@ mod tests {
             ))
             .unwrap();
         ensure_preset(&mut s);
-        assert_eq!(s.actions.list.actions().len(), 1);
+        assert_eq!(s.actions().list.actions().len(), 1);
         assert_eq!(first(&s).set.as_deref(), Some(SET_NAME));
         assert_eq!(first(&s).steps.len(), 1);
         assert_eq!(first(&s).steps[0].command, CMD);
@@ -633,8 +633,8 @@ mod tests {
         assert_eq!(first(&s).steps[0].params["contract"], json!(2));
         assert_eq!(first(&s).steps[0].params["applyAtCanvasBounds"], json!(true));
         // A customized action that is no longer those three commands is left in place.
-        s.actions.list.insert_step(0, 1, ActionStep::new("layer.new.layer", json!({}))).unwrap();
-        s.actions.list.assign_set(0, None).unwrap();
+        s.actions_mut().list.insert_step(0, 1, ActionStep::new("layer.new.layer", json!({}))).unwrap();
+        s.actions_mut().list.assign_set(0, None).unwrap();
         ensure_preset(&mut s);
         assert_eq!(first(&s).steps.len(), 2);
         assert!(first(&s).set.is_none());
@@ -643,17 +643,17 @@ mod tests {
     #[test]
     fn the_dtf_action_is_installed_only_when_asked() {
         let mut s = crate::session();
-        assert!(s.actions.list.actions().iter().all(|a| a.name != ACTION_NAME), "startup does not install the action");
+        assert!(s.actions().list.actions().iter().all(|a| a.name != ACTION_NAME), "startup does not install the action");
         let added = s.execute("image.installDtfAction", json!({})).unwrap();
         assert_eq!(added["installed"], json!(true));
-        assert_eq!(s.actions.list.actions().len(), 1);
+        assert_eq!(s.actions().list.actions().len(), 1);
         assert_eq!(first(&s).set.as_deref(), Some(SET_NAME));
         let again = s.execute("image.installDtfAction", json!({})).unwrap();
         assert_eq!(again["installed"], json!(false), "a second install leaves the existing action");
-        assert_eq!(s.actions.list.actions().len(), 1);
+        assert_eq!(s.actions().list.actions().len(), 1);
         let mut params = first(&s).steps[0].params.clone();
         params["contract"] = json!(4);
-        s.actions.list.replace_step(0, 0, ActionStep::new(CMD, params)).unwrap();
+        s.actions_mut().list.replace_step(0, 0, ActionStep::new(CMD, params)).unwrap();
         s.execute("image.installDtfAction", json!({})).unwrap();
         assert_eq!(first(&s).steps[0].params["contract"], json!(4), "a customized action is not replaced");
     }
