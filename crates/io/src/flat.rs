@@ -1961,13 +1961,11 @@ pub fn export_flat_with_renderer(
                 if format == Format::Dds {
                     img = dds_image(doc, img, &mut warnings)?;
                 }
-                if format == Format::Tiff {
-                    warnings.extend(crate::tiff_layers::flat_transparency_and_channels(doc, &mut img, opts.tiff_transparency, opts.preserve_alpha)?);
-                }
+                let fused = format == Format::Tiff && tiff_transparency_and_channels(doc, &mut img, opts, &mut warnings)?;
                 strip_exif(&mut img, format, opts, &mut warnings);
                 // Drain only once encoding succeeded: if it fails, the queued diagnostics stay
                 // with the renderer for the caller to report alongside the error.
-                let mut res = encode_image(&img, format, opts, warnings)?;
+                let mut res = encode_flat(&img, format, opts, warnings, fused)?;
                 res.warnings.extend(r.drain_diagnostics());
                 return Ok(res);
             }
@@ -2015,11 +2013,29 @@ pub fn export_flat_with_renderer(
     if format == Format::Dds {
         img = dds_image(doc, img, &mut warnings)?;
     }
-    if format == Format::Tiff {
-        warnings.extend(crate::tiff_layers::flat_transparency_and_channels(doc, &mut img, opts.tiff_transparency, opts.preserve_alpha)?);
-    }
+    let fused = format == Format::Tiff && tiff_transparency_and_channels(doc, &mut img, opts, &mut warnings)?;
     strip_exif(&mut img, format, opts, &mut warnings);
-    encode_image(&img, format, opts, warnings)
+    encode_flat(&img, format, opts, warnings, fused)
+}
+
+/// A flat TIFF's transparency and channels. `true` when the one 8-bit channel went into the
+/// alpha slot ([`crate::tiff_layers::fuse_single_u8_channel`]), so the file needs retagging.
+fn tiff_transparency_and_channels(doc: &Document, img: &mut Image, opts: &ExportOptions, warnings: &mut Vec<String>) -> Result<bool, IoError> {
+    if let Some(fused) = crate::tiff_layers::fuse_single_u8_channel(doc, img, opts)? {
+        warnings.extend(fused);
+        return Ok(true);
+    }
+    warnings.extend(crate::tiff_layers::flat_transparency_and_channels(doc, img, opts.tiff_transparency, opts.preserve_alpha)?);
+    Ok(false)
+}
+
+/// [`encode_image`], then the ExtraSamples a fused flat TIFF needs.
+fn encode_flat(img: &Image, format: Format, opts: &ExportOptions, warnings: Vec<String>, fused: bool) -> Result<ExportResult, IoError> {
+    let mut res = encode_image(img, format, opts, warnings)?;
+    if fused {
+        crate::tiff_layers::retag_fused_extra_sample(&mut res.bytes)?;
+    }
+    Ok(res)
 }
 
 /// Export As's Metadata: None drops the XMP packet, which lists the text of every type layer and
@@ -3525,5 +3541,124 @@ mod bilevel_tiff_tests {
         assert_eq!(second.document.mode, ColorMode::Bitmap);
         let first = import_tiff_page("pages.tif", &bytes, Some(0)).unwrap();
         assert_eq!(first.document.mode, ColorMode::Grayscale);
+    }
+}
+
+#[cfg(test)]
+mod fused_channel_tiff_tests {
+    use super::*;
+    use photocraft_color::Color;
+
+    /// Art with clear, partial and opaque pixels, and one 8-bit channel, over enough rows to
+    /// cross several fuse strips.
+    fn dtf_doc(spot: bool) -> Document {
+        let (w, h) = (40u32, 600u32);
+        let mut doc = Document::new("fuse", Size::new(w, h), ColorMode::Rgb, SampleType::U8);
+        let fmt = doc.pixel_format();
+        let ch = fmt.channels();
+        let mut px = vec![0.0f32; (w * h) as usize * ch];
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                let a = if (10..30).contains(&x) && (20..550).contains(&y) {
+                    if y == 20 || x == 10 || y == 256 { 128.0 / 255.0 } else { 1.0 }
+                } else if x == 0 && y % 97 == 0 {
+                    10.0 / 255.0
+                } else {
+                    0.0
+                };
+                let o = (y * w as usize + x) * ch;
+                px[o..o + 4].copy_from_slice(&[0.2, 0.4, (x as f32) / 40.0, a]);
+            }
+        }
+        let mut art = Surface::new(fmt);
+        art.write_region(Rect::new(0, 0, w as i32, h as i32), &px);
+        doc.layers.push(Layer::new("Art", LayerContent::Raster(art)));
+        let ink: Vec<f32> = (0..(w * h) as usize).map(|i| ((i * 3) % 17) as f32 / 16.0).collect();
+        let mut plane = Surface::new(PixelFormat::GRAY8);
+        plane.write_region(Rect::new(0, 0, w as i32, h as i32), &ink);
+        plane.prune();
+        let mut channel = AlphaChannel::new(if spot { "Spot Color 1" } else { "Alpha 1" }, plane);
+        if spot {
+            channel.spot = Some((Color::rgb(1.0, 0.0, 0.0), 0.6));
+        }
+        doc.channels.push(channel);
+        doc
+    }
+
+    /// The export with the channel as a separate extra-sample plane.
+    fn separate_planes(doc: &Document, opts: &ExportOptions) -> ExportResult {
+        let format = Format::Tiff;
+        let mut warnings = Vec::new();
+        let cmyk_target = format.caps().layouts.iter().any(|layout| layout.is_cmyk());
+        let lab_target = format.caps().layouts.iter().any(|layout| layout.is_lab());
+        let mut img = document_to_image_for_with_renderer(doc, &mut warnings, cmyk_target, lab_target, &Interrupt::NONE, None).unwrap();
+        strip_xmp(&mut img.meta, opts);
+        let mut img = prepare_flat(img, format, &mut warnings).unwrap();
+        warnings.extend(crate::tiff_layers::flat_transparency_and_channels(doc, &mut img, opts.tiff_transparency, opts.preserve_alpha).unwrap());
+        assert_eq!(img.meta.extra_samples.len(), 1, "the reference writes the channel as a plane");
+        strip_exif(&mut img, format, opts, &mut warnings);
+        encode_image(&img, format, opts, warnings).unwrap()
+    }
+
+    fn with_encode(f: impl FnOnce(&mut codecs::EncodeOptions)) -> ExportOptions {
+        let mut opts = ExportOptions::default();
+        f(&mut opts.encode);
+        opts
+    }
+
+    #[test]
+    fn a_fused_channel_writes_the_separate_plane_file() {
+        let variants = [
+            ("default", ExportOptions::default()),
+            ("transparency off", ExportOptions { tiff_transparency: Some(false), ..ExportOptions::default() }),
+            ("lzw", with_encode(|e| e.tiff_compression = codecs::TiffCompression::Lzw)),
+            ("deflate", with_encode(|e| e.tiff_compression = codecs::TiffCompression::Deflate)),
+            ("packbits", with_encode(|e| e.tiff_compression = codecs::TiffCompression::PackBits)),
+            ("bigtiff", with_encode(|e| e.tiff_bigtiff = true)),
+        ];
+        for spot in [true, false] {
+            let doc = dtf_doc(spot);
+            for (name, opts) in &variants {
+                let mut img = document_to_image(&doc, &mut Vec::new()).unwrap();
+                assert!(crate::tiff_layers::fuse_single_u8_channel(&doc, &mut img, opts).unwrap().is_some(), "{name} spot={spot}: takes the fused path");
+                let fused = export_flat(&doc, Format::Tiff, opts).unwrap();
+                let reference = separate_planes(&doc, opts);
+                assert_eq!(fused.warnings, reference.warnings, "{name} spot={spot}");
+                assert!(fused.bytes == reference.bytes, "{name} spot={spot}: the files differ");
+            }
+        }
+    }
+
+    #[test]
+    fn other_channel_sets_keep_the_separate_planes() {
+        let mut two = dtf_doc(true);
+        two.channels.push(AlphaChannel::new("Alpha 1", Surface::new(PixelFormat::GRAY8)));
+        let one = dtf_doc(true);
+        let cases = [
+            ("two channels", &two, ExportOptions::default()),
+            ("transparency on", &one, ExportOptions { tiff_transparency: Some(true), ..ExportOptions::default() }),
+            ("preserve alpha", &one, ExportOptions { preserve_alpha: true, ..ExportOptions::default() }),
+            ("pyramid", &one, with_encode(|e| e.tiff_pyramid = true)),
+        ];
+        for (name, doc, opts) in cases {
+            let mut img = document_to_image(doc, &mut Vec::new()).unwrap();
+            let before = img.clone();
+            assert!(crate::tiff_layers::fuse_single_u8_channel(doc, &mut img, &opts).unwrap().is_none(), "{name}");
+            assert!(img.data() == before.data() && img.meta == before.meta && img.layout() == before.layout(), "{name}: the image is left as it was");
+        }
+    }
+
+    #[test]
+    fn retagging_refuses_a_file_without_the_fused_entry() {
+        let img = Image::from_raw(4, 4, ChannelLayout::Rgb, CSample::U8, vec![9; 48]).unwrap();
+        let mut plain = codecs::encode(&img, Format::Tiff, &codecs::EncodeOptions::default()).unwrap();
+        assert!(crate::tiff_layers::retag_fused_extra_sample(&mut plain).is_err());
+        assert!(crate::tiff_layers::retag_fused_extra_sample(&mut [0u8; 3]).is_err());
+        // Big-endian classic TIFF: one directory entry, ExtraSamples = 2 inline.
+        let mut mm = vec![b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 1];
+        mm.extend_from_slice(&[0x01, 0x52, 0, 3, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0]);
+        crate::tiff_layers::retag_fused_extra_sample(&mut mm).unwrap();
+        assert_eq!(mm.get(18..20), Some(&[0u8, 0][..]));
+        assert!(crate::tiff_layers::retag_fused_extra_sample(&mut mm).is_err(), "already retagged");
     }
 }

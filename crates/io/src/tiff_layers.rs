@@ -747,6 +747,127 @@ pub(crate) fn flat_transparency_and_channels(
     Ok(warnings)
 }
 
+/// Said when Save Transparency is unset and the channels make the composite lose its transparency.
+const MATTED_FOR_CHANNELS: &str =
+    "transparency composited over white; a TIFF with alpha or spot channels stores them as extra samples and drops image transparency (Save Transparency off)";
+
+/// Rows of the channel read at a time by [`fuse_single_u8_channel`].
+const FUSE_ROWS: i32 = 256;
+
+/// [`flat_transparency_and_channels`] for a DTF print file without a second full-size buffer:
+/// straight 8-bit RGBA, one 8-bit alpha or spot channel, no Quick Mask, Save Transparency not
+/// on. Each pixel is matted over white in place and the channel sample stored in its alpha slot,
+/// which are the samples the separate-plane path interleaves. The encoder then marks that slot
+/// as unassociated alpha, where the separate-plane path writes 0: the encoded file needs
+/// [`retag_fused_extra_sample`]. `None` leaves `img` untouched for the general path.
+pub(crate) fn fuse_single_u8_channel(doc: &Document, img: &mut Image, opts: &ExportOptions) -> Result<Option<Vec<String>>, IoError> {
+    if opts.tiff_transparency == Some(true) || opts.preserve_alpha || opts.encode.tiff_pyramid || doc.quick_mask.is_some() || doc.channels.len() != 1 {
+        return Ok(None);
+    }
+    let Some(channel) = doc.channels.first() else { return Ok(None) };
+    let (w, h) = img.dimensions();
+    let gray8 = PixelFormat::new(ColorMode::Grayscale, SampleType::U8, false);
+    let plain_rgba8 = img.layout() == ChannelLayout::Rgba && img.sample_type() == CSample::U8 && img.meta.extra_samples.is_empty();
+    if !plain_rgba8 || channel.surface.format() != gray8 || w != doc.size.width || h != doc.size.height || w == 0 || h == 0 {
+        return Ok(None);
+    }
+    let width = w as usize;
+    let Some(row_bytes) = width.checked_mul(4) else { return Ok(None) };
+    if Some(img.data().len()) != row_bytes.checked_mul(h as usize) {
+        return Ok(None);
+    }
+    let not_covered = || IoError::Unsupported(format!("channel \"{}\" does not cover the canvas", channel.name));
+    let mut y = 0i32;
+    let height = h as i32;
+    while y < height {
+        let y1 = y.saturating_add(FUSE_ROWS).min(height);
+        let rows = (y1 - y) as usize;
+        let mut plane = channel.surface.to_interleaved(Rect::new(0, y, w as i32, y1));
+        if plane.len() != rows.saturating_mul(width) {
+            return Err(not_covered());
+        }
+        if channel.spot.is_some() {
+            crate::channel_map::photoshop_spot_plane(&mut plane, SampleType::U8);
+        }
+        let start = (y as usize).saturating_mul(row_bytes);
+        let Some(dst) = img.data_mut().get_mut(start..start.saturating_add(rows.saturating_mul(row_bytes))) else { return Err(not_covered()) };
+        for (px, extra) in dst.as_chunks_mut::<4>().0.iter_mut().zip(&plane) {
+            matte_rgba8_into(px, *extra);
+        }
+        y = y1;
+    }
+    let mut warnings = Vec::new();
+    if opts.tiff_transparency.is_none() {
+        warnings.push(MATTED_FOR_CHANNELS.to_string());
+    }
+    match channel_resources(img.meta.photoshop_resources.as_deref(), &[channel.name.as_str()], &[channel], None, false) {
+        Ok(bytes) => img.meta.photoshop_resources = Some(bytes),
+        Err(e) => warnings.push(format!("spot channel options were not written to the TIFF: {e}")),
+    }
+    crate::annotations_map::write_tiff_scale(doc, &mut img.meta.photoshop_resources)?;
+    Ok(Some(warnings))
+}
+
+/// One straight 8-bit RGBA pixel matted over white as [`matte_and_drop_alpha`] does, with
+/// `extra` stored in the alpha slot.
+fn matte_rgba8_into(px: &mut [u8; 4], extra: u8) {
+    let Some((alpha, color)) = px.split_last_mut() else { return };
+    match *alpha {
+        255 => {}
+        0 => color.fill(255),
+        a => {
+            let af = f32::from(a) / 255.0;
+            for c in color.iter_mut() {
+                let m = crate::pixels::matte(f32::from(*c) / 255.0, af, 1.0);
+                *c = (m.clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        }
+    }
+    *alpha = extra;
+}
+
+/// The first directory's ExtraSamples (338) set from unassociated alpha (2) to unspecified (0),
+/// the value the separate-plane path writes for a channel, in a file
+/// [`fuse_single_u8_channel`] prepared. Classic TIFF and BigTIFF, either byte order. An entry
+/// that is not one SHORT of 2 is refused rather than guessed at.
+pub(crate) fn retag_fused_extra_sample(file: &mut [u8]) -> Result<(), IoError> {
+    let bad = || IoError::Unsupported("the TIFF encoder wrote an unexpected ExtraSamples entry".into());
+    let le = match file.get(..2) {
+        Some(b"II") => true,
+        Some(b"MM") => false,
+        _ => return Err(bad()),
+    };
+    let int = |f: &[u8], at: usize, n: usize| -> Option<u64> {
+        let b = f.get(at..at.checked_add(n)?)?;
+        let fold = |acc: u64, b: &u8| (acc << 8) | u64::from(*b);
+        Some(if le { b.iter().rev().fold(0, fold) } else { b.iter().fold(0, fold) })
+    };
+    let at = |v: u64| usize::try_from(v).map_err(|_| bad());
+    let big = match int(file, 2, 2) {
+        Some(42) => false,
+        Some(43) => true,
+        _ => return Err(bad()),
+    };
+    let (ifd, count_len, entry_len, count_field) = if big { (int(file, 8, 8), 8, 20, 8) } else { (int(file, 4, 4), 2, 12, 4) };
+    let ifd = at(ifd.ok_or_else(bad)?)?;
+    let count = int(file, ifd, count_len).ok_or_else(bad)?;
+    let first = ifd.checked_add(count_len).ok_or_else(bad)?;
+    for i in 0..count {
+        let entry = at(i).ok().and_then(|i| i.checked_mul(entry_len)).and_then(|o| first.checked_add(o)).ok_or_else(bad)?;
+        if int(file, entry, 2) != Some(338) {
+            continue;
+        }
+        let value = entry.checked_add(4 + count_field).ok_or_else(bad)?;
+        if int(file, entry.saturating_add(2), 2) != Some(3) || int(file, entry.saturating_add(4), count_field) != Some(1) || int(file, value, 2) != Some(2) {
+            return Err(bad());
+        }
+        let slot = file.get_mut(value..value.saturating_add(2)).ok_or_else(bad)?;
+        slot.fill(0);
+        return Ok(());
+    }
+    Err(bad())
+}
+
 /// In-place writes refuse the same matting decision the flat encoder is about to take.
 fn require_flat_transparency(preserve_alpha: bool) -> Result<(), IoError> {
     if preserve_alpha {
@@ -814,10 +935,7 @@ pub(crate) fn stamp_flat_channels(doc: &Document, img: &mut Image, keep_transpar
             warnings.push("extra channels were not written: the composite transparency could not be separated from them".into());
             return Ok(warnings);
         }
-        warnings.push(
-            "transparency composited over white; a TIFF with alpha or spot channels stores them as extra samples and drops image transparency (Save Transparency off)"
-                .into(),
-        );
+        warnings.push(MATTED_FOR_CHANNELS.into());
     }
     // Resource 1022 counts every sample past the colour channels, the transparency included.
     let first = color_channels.saturating_add(usize::from(img.layout().has_alpha()));
