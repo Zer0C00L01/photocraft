@@ -594,7 +594,7 @@ mod tests {
         assert_eq!(channel_at(&s, 0, 0), 1.0);
 
         // The Actions panel stores a new step, then tells the dialog to follow it.
-        s.actions
+        s.actions_mut()
             .list
             .replace_step(
                 0,
@@ -613,7 +613,7 @@ mod tests {
     #[test]
     fn a_saved_three_step_preset_becomes_one_dtf_step_in_the_set() {
         let mut s = crate::session();
-        s.actions
+        s.actions_mut()
             .list
             .push(Action::new(
                 ACTION_NAME,

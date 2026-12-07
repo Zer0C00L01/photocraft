@@ -223,7 +223,7 @@ fn dtf_dialog_reopens_on_the_remembered_values() {
     let (mut app, ctx) = app_with(1);
     app.run("image.dtf", json!({"source": "composite", "contract": 4, "name": "White", "color": "#00ff00", "solidity": 80, "applyAtCanvasBounds": true}))
         .unwrap();
-    assert!(app.session.actions.list.actions().iter().all(|action| action.name != "DTF"), "running the command does not install the action");
+    assert!(app.session.actions().list.actions().iter().all(|action| action.name != "DTF"), "running the command does not install the action");
     let id = open_form(&mut app, &ctx, "image.dtf");
     let values = fields(&app, id);
     assert_eq!(values["source"], "composite");
