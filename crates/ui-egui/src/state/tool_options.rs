@@ -18,6 +18,103 @@ pub enum ObjectFinderMode {
     Manual,
 }
 
+/// Selection Brush › gear › Overlay Option › Color (#16849): the colour of the tint the selection
+/// shows in while the tool is active. The names, their order and each colour are measured.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, PlainData)]
+#[serde(rename_all = "lowercase")]
+pub enum SelectionOverlayColor {
+    Blue,
+    Green,
+    Chartreuse,
+    Yellow,
+    Orange,
+    Red,
+    #[default]
+    Magenta,
+    Purple,
+    Indigo,
+    Fuchsia,
+    Seafoam,
+    White,
+    Black,
+}
+
+impl SelectionOverlayColor {
+    /// Every colour, in the dropdown's order.
+    pub const ALL: [Self; 13] = [
+        Self::Blue,
+        Self::Green,
+        Self::Chartreuse,
+        Self::Yellow,
+        Self::Orange,
+        Self::Red,
+        Self::Magenta,
+        Self::Purple,
+        Self::Indigo,
+        Self::Fuchsia,
+        Self::Seafoam,
+        Self::White,
+        Self::Black,
+    ];
+
+    /// The English name the dropdown shows (the translation key).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Blue => "Blue",
+            Self::Green => "Green",
+            Self::Chartreuse => "Chartreuse",
+            Self::Yellow => "Yellow",
+            Self::Orange => "Orange",
+            Self::Red => "Red",
+            Self::Magenta => "Magenta",
+            Self::Purple => "Purple",
+            Self::Indigo => "Indigo",
+            Self::Fuchsia => "Fuchsia",
+            Self::Seafoam => "Seafoam",
+            Self::White => "White",
+            Self::Black => "Black",
+        }
+    }
+
+    /// The id automation reads and writes: the name in lower case.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Blue => "blue",
+            Self::Green => "green",
+            Self::Chartreuse => "chartreuse",
+            Self::Yellow => "yellow",
+            Self::Orange => "orange",
+            Self::Red => "red",
+            Self::Magenta => "magenta",
+            Self::Purple => "purple",
+            Self::Indigo => "indigo",
+            Self::Fuchsia => "fuchsia",
+            Self::Seafoam => "seafoam",
+            Self::White => "white",
+            Self::Black => "black",
+        }
+    }
+
+    /// The colour the tint blends in (measured).
+    pub fn rgb(self) -> [u8; 3] {
+        match self {
+            Self::Blue => [86, 142, 240],
+            Self::Green => [56, 186, 144],
+            Self::Chartreuse => [155, 237, 84],
+            Self::Yellow => [250, 217, 0],
+            Self::Orange => [250, 164, 64],
+            Self::Red => [248, 109, 117],
+            Self::Magenta => [237, 89, 169],
+            Self::Purple => [168, 115, 233],
+            Self::Indigo => [129, 129, 246],
+            Self::Fuchsia => [228, 102, 239],
+            Self::Seafoam => [33, 208, 213],
+            Self::White => [244, 244, 244],
+            Self::Black => [0, 0, 0],
+        }
+    }
+}
+
 /// Options-bar state for tools (Photoshop keeps these per tool).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, PlainData)]
 #[serde(default)]
@@ -41,12 +138,28 @@ pub struct ToolOptions {
     /// Remove tool: each stroke is filled when released (Photoshop's default). Off, the strokes
     /// collect as a tint on the canvas and ↩ applies them together (Esc drops them).
     pub remove_after_each_stroke: bool,
+    /// Remove tool (#12543): the options bar's Subtract from brushed area is picked instead of Add to
+    /// brushed area. Off (the default, and what Reset Tool restores) a waiting stroke adds its
+    /// footprint to the pending area; on, or with Alt held during the drag, it takes its footprint out.
+    #[serde(default)]
+    pub remove_subtract: bool,
+    /// Selection Brush (#16848): the options bar's Subtract is chosen instead of Add. It only
+    /// counts while the document has a selection, and the bar goes back to Add once the selection
+    /// is gone (`retouch_ui::selection_brush_subtracts`). Its Size, Hardness and Opacity are the
+    /// tool's own brush, kept per tool like every brush.
+    pub selection_brush_subtract: bool,
+    /// Selection Brush › gear › Overlay Option › Color (#16849): the tint the selection shows in
+    /// while the tool is active, Magenta by default.
+    pub selection_brush_overlay: SelectionOverlayColor,
     /// Adjustment Brush: the Adjustment dropdown's entry (`photocraft_engine::adjustment_brush_cmds::ENTRIES`).
     pub adjustment_brush_kind: String,
     /// Adjustment Brush: Subtract (paints black into the mask) instead of Add.
     pub adjustment_brush_subtract: bool,
     /// Adjustment Brush: the Overlay checkbox (its tint over the mask is #12520).
     pub adjustment_brush_overlay: bool,
+    /// Adjustment Brush › "Choose an object": the click applies the adjustment to the object the
+    /// finder shows under the pointer, and the button turns itself off afterwards (#17619).
+    pub adjustment_brush_choose_object: bool,
     /// Adjustment Brush: the active layer the dropdown last followed, so selecting another
     /// adjustment layer sets it once and a pick in the dropdown sticks.
     #[serde(skip)]
@@ -62,6 +175,10 @@ pub struct ToolOptions {
     pub gradient_classic: bool,
     /// Blend mode used by both live and classic gradient drags.
     pub gradient_blend_mode: photocraft_color::BlendMode,
+    /// Classic gradient › Mode: Behind, which paints only the pixels' transparency (#12011).
+    /// Picking it sets `gradient_blend_mode` to Normal, as the Paint Bucket's Behind does; picking
+    /// any other mode leaves it.
+    pub gradient_behind: bool,
     pub fill_opacity: f32,
     /// Paint Bucket fill source: false = Foreground colour, true = Pattern (Patterns panel selection).
     pub bucket_fill_pattern: bool,
@@ -88,8 +205,11 @@ pub struct ToolOptions {
     /// Type tool: paragraph direction of new type, "auto" (from the first strong character),
     /// "ltr" or "rtl" (TYPE-218-2).
     pub type_direction: String,
-    /// Clone Stamp / Healing Brush.
+    /// Clone Stamp.
     pub clone_aligned: bool,
+    /// Healing Brush keeps Aligned separately; preferences from before this field start with it off.
+    #[serde(default)]
+    pub healing_aligned: bool,
     /// Pattern Stamp: lock the tile origin in document space across strokes.
     pub pattern_stamp_aligned: bool,
     /// Pattern Stamp: jitter each dab's phase (seeded, replayable).
@@ -107,6 +227,10 @@ pub struct ToolOptions {
     pub spot_type: String,
     /// Patch: source (repair the selection) | destination (repair where it is dragged).
     pub patch_mode: String,
+    /// Normal Patch option; the pixel operation is unchanged until its effect is measured.
+    pub patch_transparent: bool,
+    /// Normal Patch: Diffusion, a whole number from 1 through 7.
+    pub patch_diffusion: f32,
     /// Patch: Content-Aware instead of Normal, with its Structure 1..7 and Color 0..10.
     pub patch_content_aware: bool,
     pub patch_structure: f32,
@@ -178,6 +302,9 @@ pub struct ToolOptions {
     /// The Polygon tool's corner radius in px for the next polygon (#13302): its own, not the
     /// Rectangle's [`Self::corner_radius`]. 0 draws sharp corners.
     pub polygon_corner_radius: f32,
+    /// The Triangle tool's corner radius in px for the next triangle (#13355): its own, not the
+    /// Rectangle's [`Self::corner_radius`]. 0 draws sharp corners.
+    pub triangle_corner_radius: f32,
     pub line_weight: f32,
     /// Line arrowheads.
     pub arrow_start: bool,
@@ -280,6 +407,9 @@ pub struct ToolOptions {
     pub cr_limits: String,
     pub cr_tolerance: f32,
     pub cr_anti_alias: bool,
+    /// The Color Replacement popup's "Tolerance:" pen control (#11931): `off` (the reference's
+    /// default), `penPressure` or `stylusWheel`.
+    pub cr_tolerance_control: String,
     /// Zoom tool › Scrubby Zoom: dragging left/right zooms continuously (else a zoom rectangle).
     #[serde(default = "yes")]
     pub zoom_scrubby: bool,
@@ -325,6 +455,11 @@ pub struct ToolOptions {
     /// the Info panel.
     #[serde(default)]
     pub eyedropper: EyedropperOptions,
+    /// Magic Wand › Sample Size: 1 = Point Sample, else the side of the averaged square the
+    /// click compares against (`select.magicWand`'s `sampleSize`). The wand's own value, not the
+    /// Eyedropper's.
+    #[serde(default = "one_u32")]
+    pub magic_wand_sample_size: u32,
     /// Art History Brush: dab layout, Area (0–100), Tolerance (0–100).
     #[serde(default = "default_art_history_style")]
     pub art_history_style: String,
@@ -340,6 +475,10 @@ fn default_art_history_style() -> String {
 
 pub(super) fn yes() -> bool {
     true
+}
+
+fn one_u32() -> u32 {
+    1
 }
 
 fn default_move_target() -> String {
@@ -474,9 +613,13 @@ impl Default for ToolOptions {
             object_hard_edge: true,
             remove_new_layer: false,
             remove_after_each_stroke: true,
+            remove_subtract: false,
+            selection_brush_subtract: false,
+            selection_brush_overlay: SelectionOverlayColor::Magenta,
             adjustment_brush_kind: photocraft_engine::adjustment_brush_cmds::DEFAULT_KIND.into(),
             adjustment_brush_subtract: false,
             adjustment_brush_overlay: false,
+            adjustment_brush_choose_object: false,
             adjustment_brush_followed: None,
             feather: 0.0,
             gradient_style: "linear".into(),
@@ -484,6 +627,7 @@ impl Default for ToolOptions {
             gradient_dither: true,
             gradient_classic: false,
             gradient_blend_mode: photocraft_color::BlendMode::Normal,
+            gradient_behind: false,
             fill_opacity: 100.0,
             bucket_fill_pattern: false,
             bucket_blend_mode: photocraft_color::BlendMode::Normal,
@@ -497,6 +641,7 @@ impl Default for ToolOptions {
             type_style_defaults: serde_json::Map::new(),
             type_direction: "auto".into(),
             clone_aligned: true,
+            healing_aligned: false,
             pattern_stamp_aligned: true,
             pattern_stamp_impressionist: false,
             pattern_stamp_scale: 100.0,
@@ -505,6 +650,8 @@ impl Default for ToolOptions {
             healing_replace: false,
             spot_type: "contentAware".into(),
             patch_mode: "source".into(),
+            patch_transparent: false,
+            patch_diffusion: 5.0,
             patch_content_aware: false,
             patch_structure: 4.0,
             patch_color: 0.0,
@@ -537,6 +684,7 @@ impl Default for ToolOptions {
             polygon_sides: 5,
             star_points: 5,
             polygon_corner_radius: 0.0,
+            triangle_corner_radius: 0.0,
             line_weight: 1.0,
             arrow_start: false,
             arrow_end: false,
@@ -580,6 +728,7 @@ impl Default for ToolOptions {
             cr_limits: "contiguous".into(),
             cr_tolerance: 30.0,
             cr_anti_alias: true,
+            cr_tolerance_control: "off".into(),
             zoom_scrubby: true,
             zoom_in: true,
             hand_scroll_all: false,
@@ -593,6 +742,7 @@ impl Default for ToolOptions {
             red_eye_pupil_size: 50.0,
             red_eye_darken: 50.0,
             eyedropper: EyedropperOptions::default(),
+            magic_wand_sample_size: 1,
             art_history_style: default_art_history_style(),
             art_history_area: 50.0,
             art_history_tolerance: 0.0,
