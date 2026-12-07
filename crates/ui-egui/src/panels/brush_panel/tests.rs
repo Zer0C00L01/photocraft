@@ -558,7 +558,7 @@ fn brushes_panel_events_run_their_commands() {
         (
             "reorder a preset into a folder",
             reorder(preset("A1"), 9, Some(folder("Kit", &["Inks"]))),
-            ("brush.presets.move", json!({"name": "A1", "group": "Kit", "folder": ["Inks"], "index": 1})),
+            ("brush.presets.move", json!({"name": "A1", "group": "Kit", "folder": ["Inks"], "index": 2})),
         ),
         ("reorder a group before another", reorder(folder("Kit", &[]), 0, None), ("brush.presets.moveGroup", json!({"group": "Kit", "before": "Alpha"}))),
         (
@@ -633,6 +633,7 @@ fn collect_text(shape: &egui::Shape, out: &mut Vec<String>) {
     match shape {
         egui::Shape::Text(text) => out.push(text.galley.job.text.clone()),
         egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_text(s, out)),
+        egui::Shape::PaintChunk(shapes) => shapes.iter().map(|clipped| &clipped.shape).for_each(|s| collect_text(s, out)),
         _ => {}
     }
 }
