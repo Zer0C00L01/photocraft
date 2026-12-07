@@ -31,11 +31,30 @@ pub struct Allowed {
     pub reason: &'static str,
 }
 
-pub const ALLOWLIST: &[Allowed] = &[Allowed {
-    file: "apps/photocraft/src/monitor_profile.rs",
-    what: "osascript",
-    reason: "macOS display profiles through AppKit by AppleScriptObjC, until craft-appkit offers the call; endpoint protection flags it (#12980)",
-}];
+pub const ALLOWLIST: &[Allowed] = &[
+    Allowed {
+        file: "apps/photocraft/src/monitor_profile.rs",
+        what: "osascript",
+        reason: "macOS display profiles through AppKit by AppleScriptObjC, until craft-appkit offers the call; endpoint protection flags it (#12980)",
+    },
+    // Fork: Windows display ICC via WcsGetDefaultColorProfile. craft-win32 has no color-profile
+    // API yet, and that crate lives in storytold/craft-libs (not this fork).
+    Allowed {
+        file: "apps/photocraft/src/monitor_profile.rs",
+        what: "powershell",
+        reason: "Windows display profiles through WcsGetDefaultColorProfile, until craft-win32 offers the call",
+    },
+    Allowed {
+        file: "apps/photocraft/src/monitor_profile.rs",
+        what: "add-type",
+        reason: "embedded C# for the Windows display-profile reader, same helper as the PowerShell allow-list entry",
+    },
+    Allowed {
+        file: "apps/photocraft/src/monitor_profile.rs",
+        what: "dllimport",
+        reason: "embedded C# for the Windows display-profile reader, same helper as the PowerShell allow-list entry",
+    },
+];
 
 /// Whether `c` continues an identifier, so a host name next to it is part of a longer word.
 fn word(c: Option<char>) -> bool {
