@@ -136,12 +136,12 @@ mod undo_channel_target_tests;
 
 use calc::{apply_image, calculations};
 use manage::{delete_channel, duplicate_channel, move_channel, new_channel, new_spot, options, rename_channel, set_visible};
+pub(crate) use planes::plane_surface;
 pub(crate) use planes::tone;
 pub use planes::{
     GraySurface, IsolatedCurveChannel, channel_format, color_count, curve_channel_for_colors, filter_mask_curve_channel, isolated_curve_channel,
     isolated_curve_channel_for, isolated_curve_channel_with_params, layer_mask_curve_channel, next_alpha_name,
 };
-pub(crate) use planes::plane_surface;
 pub(crate) use refs::source_spec;
 pub use refs::{Blending, ChanRef, parse_ref};
 pub use selection::BITMAP_QUICK_MASK_REFUSAL;

@@ -2,10 +2,10 @@
 //! pasteboard, the canvas controls of the body in their order, the document's picture (a GPU picture or the CPU
 //! composite, and the Channels panel's view over it), and the tool host that runs between the controls and the picture.
 
+use craft::behavior::canvas::ZoomScheme;
 use craft::behavior::geometry::crop::normalized_angle;
 use craft::behavior::geometry::quad::Homography;
 use craft::behavior::kurbo::{Point, Rect as Rect64, Size};
-use craft::behavior::canvas::ZoomScheme;
 use craft::behavior::{CanvasView, PixelSize};
 use craft::imaging::ui::SelectionOverlay;
 use craft::ui::canvas::{
