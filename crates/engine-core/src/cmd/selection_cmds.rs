@@ -643,7 +643,9 @@ fn modify(s: &mut Session, p: &Value, op: &str) -> Result<Value> {
 }
 
 /// Contract a full `w`×`h` mask the way Select › Modify › Contract does, including Photoshop's
-/// "Apply effect at canvas bounds". Shared with Image › DTF Spot Channel.
+/// "Apply effect at canvas bounds". Image › DTF Spot Channel contracts in strips and is tested
+/// against this whole-canvas form.
+#[cfg(test)]
 pub(crate) fn contract_mask(m: &[f32], w: usize, h: usize, r: f32, at_bounds: bool) -> std::result::Result<Vec<f32>, String> {
     if !r.is_finite() || !(0.0..=500.0).contains(&r) {
         return Err(format!("radius {r} is not a usable number"));
@@ -667,7 +669,7 @@ pub(crate) fn contract_mask(m: &[f32], w: usize, h: usize, r: f32, at_bounds: bo
 
 /// The largest padded mask Modify works on (a 300000 × 300000 canvas is 9e10 pixels; this caps a
 /// padded copy at ~4 GB of f32, beyond which the edit is refused rather than aborting on allocation).
-const MAX_MODIFY_PIXELS: usize = 1 << 30;
+pub(crate) const MAX_MODIFY_PIXELS: usize = 1 << 30;
 
 /// Whether any pixel on the outermost rows or columns of `m` (`w`×`h`) is selected.
 fn touches_edge(m: &[f32], w: usize, h: usize) -> bool {
