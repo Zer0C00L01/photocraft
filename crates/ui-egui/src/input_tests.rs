@@ -791,6 +791,26 @@ fn ctrl_wheel_zooms_only_when_the_preference_is_on() {
     assert!((zoom(&h) - want).abs() < 0.05, "Shift+Ctrl takes one ladder step: {} want {want}", zoom(&h));
 }
 
+#[test]
+fn ctrl_wheel_zoom_preference_also_applies_when_plain_wheel_zooms() {
+    let mut h = harness();
+    h.state_mut().session.edit_prefs(|p| p.general.zoom_with_scroll_wheel = true);
+    let canvas = h.state().last_canvas_rect;
+    h.hover_at(canvas.center());
+    h.run_steps(2);
+    let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+    let before = zoom(&h);
+    wheel(&h, 1.0, ctrl);
+    h.run_steps(3);
+    assert!((zoom(&h) - before).abs() < 1e-3, "Ctrl+wheel must not zoom without its preference");
+
+    h.state_mut().session.edit_prefs(|p| p.general.ctrl_wheel_zooms = true);
+    let before = zoom(&h);
+    wheel(&h, 1.0, ctrl);
+    h.run_steps(3);
+    assert!(zoom(&h) > before, "Ctrl+wheel zooms with its preference");
+}
+
 /// A modal that holds the wheel leaves the document view where it is. The same Ctrl notch zooms
 /// once that modal is gone and the canvas receives the wheel.
 #[test]

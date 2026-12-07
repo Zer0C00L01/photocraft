@@ -294,7 +294,11 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui, view: &mut View, 
         }
     }
     let label = super::tabs::tab_title_at(app, idx, view.zoom * 100.0);
-    let navigation = navigation(app);
+    let mut navigation = navigation(app);
+    if ctrl_mouse_notch_this_pass(ctx, rect).is_some() {
+        navigation.ctrl_wheel_sideways = true;
+        navigation.wheel = WheelScheme::Scroll;
+    }
     let follows_pointer = view_follows_pointer(app, idx);
     let checker = checkerboard(app);
     let snap = super::snap_ui::snap(app, idx);
@@ -526,7 +530,7 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui, view: &mut View, 
     if !measuring && let Some(notch) = pass.ctx.data_mut(|data| data.remove_temp::<CtrlNotch>(ctrl_notch_id(id))) {
         view.zoom = saved_zoom;
         view.center = saved_center;
-        apply_ctrl_notch(view, pass, notch);
+        apply_ctrl_notch(view, pass, notch, &navigation);
     }
     Shown { output: canvas_output, response, guides, overlay_context }
 }
@@ -585,11 +589,11 @@ fn canvas_took_the_ctrl_pan(before: &CanvasView, after: &CanvasView) -> bool {
 }
 
 /// Zooms `view` by `notch`, about the pointer, undoing the canvas's own Ctrl pan or pinch for this pass.
-fn apply_ctrl_notch(view: &mut View, pass: &CanvasPass<'_>, notch: CtrlNotch) {
+fn apply_ctrl_notch(view: &mut View, pass: &CanvasPass<'_>, notch: CtrlNotch, navigation: &NavigationOptions) {
     let mut canvas = view.canvas_view(pass.rect, pass.ppp, pass.flip, pass.aspect);
     let action = if notch.snap { WheelAction::SnapZoom(notch.steps) } else { WheelAction::Zoom(WheelNavigation::NOTCH.powi(notch.steps)) };
     let size = Size::new(f64::from(pass.doc.size.width), f64::from(pass.doc.size.height));
-    if WheelNavigation::apply(&mut canvas, action, notch.at, size, pass.ppp, &craft::behavior::canvas::ZoomScheme::PHOTOSHOP) {
+    if WheelNavigation::apply(&mut canvas, action, notch.at, size, pass.ppp, &craft::behavior::canvas::ZoomScheme::PHOTOSHOP, navigation) {
         view.set_from(&canvas, pass.ppp);
     }
 }
