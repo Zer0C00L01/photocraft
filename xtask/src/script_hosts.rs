@@ -31,30 +31,11 @@ pub struct Allowed {
     pub reason: &'static str,
 }
 
-pub const ALLOWLIST: &[Allowed] = &[
-    Allowed {
-        file: "apps/photocraft/src/monitor_profile.rs",
-        what: "osascript",
-        reason: "macOS display profiles through AppKit by AppleScriptObjC, until craft-appkit offers the call; endpoint protection flags it (#12980)",
-    },
-    // Fork: Windows display ICC via WcsGetDefaultColorProfile. craft-win32 has no color-profile
-    // API yet, and that crate lives in storytold/craft-libs (not this fork).
-    Allowed {
-        file: "apps/photocraft/src/monitor_profile.rs",
-        what: "powershell",
-        reason: "Windows display profiles through WcsGetDefaultColorProfile, until craft-win32 offers the call",
-    },
-    Allowed {
-        file: "apps/photocraft/src/monitor_profile.rs",
-        what: "add-type",
-        reason: "embedded C# for the Windows display-profile reader, same helper as the PowerShell allow-list entry",
-    },
-    Allowed {
-        file: "apps/photocraft/src/monitor_profile.rs",
-        what: "dllimport",
-        reason: "embedded C# for the Windows display-profile reader, same helper as the PowerShell allow-list entry",
-    },
-];
+pub const ALLOWLIST: &[Allowed] = &[Allowed {
+    file: "apps/photocraft/src/monitor_profile.rs",
+    what: "osascript",
+    reason: "macOS display profiles through AppKit by AppleScriptObjC, until craft-appkit offers the call; endpoint protection flags it (#12980)",
+}];
 
 /// Whether `c` continues an identifier, so a host name next to it is part of a longer word.
 fn word(c: Option<char>) -> bool {
@@ -276,13 +257,13 @@ fn collect(dir: &Path, files: &mut Vec<std::path::PathBuf>) -> Result<(), String
 }
 
 /// Every use under `root` that is not allow-listed, plus allow-list entries that no longer match.
-pub fn violations(root: &Path) -> Result<Vec<String>, String> {
+fn violations(root: &Path, allowlist: &[Allowed]) -> Result<Vec<String>, String> {
     let mut files = Vec::new();
     for top in ["apps", "crates"] {
         collect(&root.join(top), &mut files)?;
     }
     let mut out = Vec::new();
-    let mut seen = Vec::new();
+    let mut seen = vec![false; allowlist.len()];
     for file in files {
         let rel = file.strip_prefix(root).unwrap_or(&file).to_string_lossy().replace('\\', "/");
         if skipped(Path::new(&rel)) {
@@ -290,8 +271,8 @@ pub fn violations(root: &Path) -> Result<Vec<String>, String> {
         }
         let source = std::fs::read_to_string(&file).map_err(|e| format!("script-hosts: cannot read {rel}: {e}"))?;
         for (line, what) in scan(&source) {
-            if let Some(a) = ALLOWLIST.iter().find(|a| a.file == rel && a.what == what) {
-                seen.push(a.file);
+            if let Some(entry) = allowlist.iter().position(|a| a.file == rel && a.what == what) {
+                seen[entry] = true;
                 continue;
             }
             out.push(if HOSTS.contains(&what) {
@@ -301,8 +282,8 @@ pub fn violations(root: &Path) -> Result<Vec<String>, String> {
             });
         }
     }
-    for a in ALLOWLIST {
-        if !seen.contains(&a.file) {
+    for (a, seen) in allowlist.iter().zip(seen) {
+        if !seen {
             out.push(format!("{}: allow-list entry for `{}` matches nothing; delete it from xtask/src/script_hosts.rs", a.file, a.what));
         }
     }
@@ -310,7 +291,7 @@ pub fn violations(root: &Path) -> Result<Vec<String>, String> {
 }
 
 pub fn run(root: &Path) -> Result<(), String> {
-    let found = violations(root)?;
+    let found = violations(root, ALLOWLIST)?;
     if found.is_empty() {
         println!("script-hosts: ok");
         for a in ALLOWLIST {
@@ -326,7 +307,7 @@ pub fn run(root: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{scan, skipped};
+    use super::{Allowed, scan, skipped, violations};
     use std::path::Path;
 
     #[test]
@@ -403,7 +384,24 @@ mod tests {
     }
 
     #[test]
+    fn a_live_exception_does_not_hide_a_stale_exception_for_the_same_file() {
+        let root = tempfile::tempdir().unwrap();
+        let file = "apps/synthetic.rs";
+        std::fs::create_dir(root.path().join("apps")).unwrap();
+        std::fs::create_dir(root.path().join("crates")).unwrap();
+        let allowlist = [Allowed { file, what: "osascript", reason: "synthetic fixture" }, Allowed { file, what: "powershell", reason: "synthetic fixture" }];
+
+        std::fs::write(root.path().join(file), r#"const HOST: &str = "osascript";"#).unwrap();
+        let findings = violations(root.path(), &allowlist).unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].contains("entry for `powershell` matches nothing"), "{findings:?}");
+
+        std::fs::write(root.path().join(file), r#"const HOSTS: [&str; 2] = ["osascript", "powershell"];"#).unwrap();
+        assert!(violations(root.path(), &allowlist).unwrap().is_empty());
+    }
+
+    #[test]
     fn an_unreadable_tree_is_an_error_not_a_clean_scan() {
-        assert!(super::violations(Path::new("no/such/workspace")).is_err());
+        assert!(violations(Path::new("no/such/workspace"), &[]).is_err());
     }
 }
