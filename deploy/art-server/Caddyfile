@@ -1,0 +1,10 @@
+# Automatic TLS reverse proxy with WebSocket upgrade for photocraft-art-server
+art-server.jam4apparel.com {
+    encode zstd gzip
+
+    reverse_proxy 127.0.0.1:8088 {
+        header_up Host {upstream_hostport}
+        header_up X-Real-IP {remote_host}
+        flush_interval -1
+    }
+}

@@ -69,6 +69,7 @@ pub const TABLE: &[(&str, Class)] = &[
     // L7 apps and tooling
     ("photocraft", Class::Exempt),
     ("cli", Class::Exempt),
+    ("art-server", Class::Exempt),
     ("web", Class::Exempt),
     ("web-boot", Class::Exempt),
     ("xtask", Class::Exempt),
