@@ -284,6 +284,23 @@ struct ActiveTextSlot {
 
 /// Apply structured Jam 4 Apparel template edits to a prepared `.editable.svg`.
 pub fn apply_edits(base_svg: &str, ops: &[EditOp]) -> Result<String, SvgEditError> {
+    let edited = apply_base_edits(base_svg, ops)?;
+    if ops.is_empty() || !base_svg.contains("data-text-effects") {
+        return Ok(edited);
+    }
+    let plan = build_plan(ops)?;
+    let mut edits = crate::text_effects::EffectEdits {
+        text: plan.text_by_slot.clone(),
+        fonts: plan.font_by_slot.keys().cloned().collect(),
+        moved_or_hidden: plan.visibility_by_target.keys().chain(plan.transform_by_target.keys()).cloned().collect(),
+        ..Default::default()
+    };
+    edits.colors = plan.color_by_id.iter().map(|(k, v)| (k.clone(), v.hex.clone())).collect();
+    edits.slot_strokes = plan.color_by_slot.iter().filter(|(_, v)| v.attr == "stroke").map(|(k, v)| (k.clone(), v.hex.clone())).collect();
+    crate::text_effects::apply(base_svg, edited, &edits)
+}
+
+fn apply_base_edits(base_svg: &str, ops: &[EditOp]) -> Result<String, SvgEditError> {
     if ops.is_empty() {
         return Ok(base_svg.to_string());
     }

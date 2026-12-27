@@ -8,6 +8,7 @@ pub mod render;
 pub mod routes;
 pub mod session;
 pub mod svg_edit;
+mod text_effects;
 
 pub use config::Config;
 pub use fonts::FontRegistry;
