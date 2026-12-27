@@ -193,7 +193,8 @@ fn export_dtf_tiff(doc: photocraft_doc::Document, contract_px: f32) -> Result<Ve
 
     let dtf_doc = &session.active().ok_or_else(|| RenderError::Engine("no active document after image.dtf".into()))?.doc;
 
-    let opts = ExportOptions { tiff_transparency: Some(true), ..ExportOptions::default() };
+    let mut opts = ExportOptions { tiff_transparency: Some(true), ..ExportOptions::default() };
+    opts.encode.tiff_compression = photocraft_codecs::TiffCompression::Lzw;
     let exported = photocraft_io::export(dtf_doc, "print-dtf.tiff", &opts).map_err(|e| RenderError::Io(e.to_string()))?;
     Ok(exported.bytes)
 }

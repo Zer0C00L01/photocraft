@@ -18,6 +18,7 @@ name = "photocraft-art-server"
 path = "src/main.rs"
 
 [dependencies]
+photocraft-codecs = { workspace = true }
 photocraft-doc = { workspace = true }
 photocraft-engine = { workspace = true }
 photocraft-io = { workspace = true }

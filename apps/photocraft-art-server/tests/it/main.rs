@@ -292,8 +292,21 @@ async fn websocket_live_edits_and_full_dtf_tiff_export() {
     let mut tiff_dec = tiff::decoder::Decoder::new(Cursor::new(&tiff_bytes)).expect("tiff header");
     let (tw, th) = tiff_dec.dimensions().expect("tiff dims");
     assert_eq!((tw, th), (600, 600));
+    let samples_per_pixel = tiff_dec.get_tag_u32(tiff::tags::Tag::SamplesPerPixel).expect("SamplesPerPixel tag");
+    assert_eq!(samples_per_pixel, 5, "expected RGBA + DTF white spot channel (5 samples/px)");
+    let compression = tiff_dec.get_tag_u32(tiff::tags::Tag::Compression).expect("Compression tag");
+    assert_eq!(compression, 5, "expected lossless LZW compression (tag value 5)");
+    let photoshop_tag = tiff_dec.get_tag_u8_vec(tiff::tags::Tag::Unknown(34377)).expect("Photoshop IRB tag 34377 present");
+    assert!(!photoshop_tag.is_empty(), "expected non-empty Photoshop spot metadata tag 34377");
     let extra_samples = tiff_dec.get_tag_u32_vec(tiff::tags::Tag::ExtraSamples).expect("ExtraSamples tag present in DTF TIFF");
     assert!(extra_samples.len() >= 2, "expected transparency + DTF white spot channel in ExtraSamples, got {extra_samples:?}");
+    let uncompressed_bytes = 600 * 600 * 5;
+    assert!(
+        tiff_bytes.len() < uncompressed_bytes / 4,
+        "expected LZW-compressed DTF TIFF ({} bytes) to be <25% of uncompressed ({} bytes)",
+        tiff_bytes.len(),
+        uncompressed_bytes
+    );
 
     // Round-trip through photocraft_io::import to confirm PhotoCraft reads the spot channel back!
     let reimported = photocraft_io::import("print-dtf.tiff", &tiff_bytes).expect("reimport tiff");
