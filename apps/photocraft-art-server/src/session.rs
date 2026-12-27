@@ -9,6 +9,11 @@ use uuid::Uuid;
 
 use crate::svg_edit::{EditOp, EditState};
 
+/// Maximum concurrent active editing sessions kept per `customer_session_id`.
+/// When a customer opens a new design or refreshes rapidly, their oldest
+/// session(s) are evicted first so they never leak capacity or hit 503.
+pub const MAX_SESSIONS_PER_CUSTOMER: usize = 4;
+
 /// An active customer editing session held in server memory.
 #[derive(Debug)]
 pub struct ArtSession {
@@ -64,11 +69,42 @@ impl SessionStore {
         self.ttl
     }
 
-    /// Create a new session, evicting expired sessions first and enforcing `max_sessions`.
+    /// Create a new session, evicting expired sessions first, capping per-customer
+    /// sessions by evicting that customer's oldest session(s), and enforcing `max_sessions`.
     pub async fn create(&self, params: CreateSessionParams) -> Result<(String, DateTime<Utc>, u64), &'static str> {
         self.evict_expired().await;
 
         let mut map = self.sessions.write().await;
+
+        // Gather active sessions owned by this same customer so rapid refreshes
+        // or design switches evict their own oldest session(s) instead of leaking.
+        let mut same_customer: Vec<(String, Instant)> = Vec::new();
+        for (sid, sess) in map.iter() {
+            let guard = sess.lock().await;
+            if guard.customer_session_id == params.customer_session_id {
+                same_customer.push((sid.clone(), guard.last_touched));
+            }
+        }
+        same_customer.sort_by_key(|(_, touched)| *touched);
+
+        let per_customer_cap = MAX_SESSIONS_PER_CUSTOMER.min(self.max_sessions);
+        let mut evicted_count = 0usize;
+        if same_customer.len() >= per_customer_cap {
+            let to_evict = same_customer.len() - per_customer_cap + 1;
+            for (sid, _) in same_customer.iter().take(to_evict) {
+                map.remove(sid);
+                evicted_count += 1;
+            }
+        }
+
+        // If the global store is still full and this customer has another older session,
+        // evict one more of their own sessions to make room.
+        if map.len() >= self.max_sessions
+            && let Some((sid, _)) = same_customer.get(evicted_count)
+        {
+            map.remove(sid);
+        }
+
         if map.len() >= self.max_sessions {
             return Err("maximum concurrent sessions reached");
         }
@@ -132,5 +168,50 @@ impl SessionStore {
             }
         }
         removed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_params(customer_id: &str) -> CreateSessionParams {
+        CreateSessionParams {
+            design_id: "design-1".to_string(),
+            editable_id: Some("editable-1".to_string()),
+            customer_session_id: customer_id.to_string(),
+            base_svg: "<svg></svg>".to_string(),
+            slots: serde_json::json!([]),
+            initial_ops: Vec::new(),
+            print_width_in: 12.0,
+            print_height_in: 14.0,
+        }
+    }
+
+    #[tokio::test]
+    async fn same_customer_evicts_oldest_and_never_hits_503() {
+        let store = SessionStore::new(16, Duration::from_secs(600));
+        let mut created = Vec::new();
+        for _ in 0..10 {
+            let (id, _, _) = store.create(sample_params("anon:cust-a")).await.expect("must not hit capacity");
+            created.push(id);
+        }
+
+        assert_eq!(store.active_count().await, MAX_SESSIONS_PER_CUSTOMER);
+        // Oldest 6 sessions evicted, newest 4 retained.
+        for old_id in &created[..6] {
+            assert!(store.get(old_id).await.is_none());
+        }
+        for recent_id in &created[6..] {
+            assert!(store.get(recent_id).await.is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn different_customers_still_respect_max_sessions() {
+        let store = SessionStore::new(1, Duration::from_secs(600));
+        store.create(sample_params("anon:cust-a")).await.expect("first customer succeeds");
+        let err = store.create(sample_params("anon:cust-b")).await.expect_err("second customer blocked");
+        assert_eq!(err, "maximum concurrent sessions reached");
     }
 }
