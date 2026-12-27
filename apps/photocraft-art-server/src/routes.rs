@@ -117,6 +117,8 @@ pub struct CreateSessionResponse {
     pub ws_token: String,
     pub expires_at: String,
     pub revision: u64,
+    #[serde(default)]
+    pub artwork_layers: Vec<crate::artwork_layers::ArtworkLayer>,
 }
 
 async fn create_session(State(state): State<AppState>, headers: HeaderMap, Json(req): Json<CreateSessionRequest>) -> Response {
@@ -139,6 +141,9 @@ async fn create_session(State(state): State<AppState>, headers: HeaderMap, Json(
         Ok(svg) => svg,
         Err((status, msg)) => return json_error(status, &msg),
     };
+
+    // Older or unusual SVGs can still be edited if artwork layers cannot be listed.
+    let artwork_layers = crate::artwork_layers::list_artwork_layers(&base_svg).unwrap_or_default();
 
     let (session_id, expires_at, revision) = match state
         .sessions
@@ -166,7 +171,7 @@ async fn create_session(State(state): State<AppState>, headers: HeaderMap, Json(
     };
 
     info!(session_id = %session_id, "created art editing session");
-    (StatusCode::CREATED, Json(CreateSessionResponse { session_id, ws_token, expires_at: expires_at.to_rfc3339(), revision })).into_response()
+    (StatusCode::CREATED, Json(CreateSessionResponse { session_id, ws_token, expires_at: expires_at.to_rfc3339(), revision, artwork_layers })).into_response()
 }
 
 async fn resolve_base_svg(state: &AppState, inline_svg: Option<String>, svg_url: Option<String>) -> Result<String, (StatusCode, String)> {

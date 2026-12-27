@@ -1,6 +1,7 @@
 //! Headless PhotoCraft HTTP + WebSocket backend for Jam 4 Apparel's customer Art Studio editor.
 #![forbid(unsafe_code)]
 
+pub mod artwork_layers;
 pub mod auth;
 pub mod config;
 pub mod fonts;

@@ -312,6 +312,12 @@ fn apply_base_edits(base_svg: &str, ops: &[EditOp]) -> Result<String, SvgEditErr
 
     let mut depth = 0usize;
     let mut active_text: Option<ActiveTextSlot> = None;
+    let artwork = if plan.visibility_by_target.keys().any(|k| k.starts_with(crate::artwork_layers::PREFIX)) {
+        Some(crate::artwork_layers::plan(base_svg)?)
+    } else {
+        None
+    };
+    let mut tracker = crate::artwork_layers::Tracker::default();
 
     loop {
         match reader.read_event() {
@@ -319,7 +325,13 @@ fn apply_base_edits(base_svg: &str, ops: &[EditOp]) -> Result<String, SvgEditErr
                 depth += 1;
                 let tag = e.name().as_ref().to_string();
                 let (mut attrs, slot, color_id, elem_id) = collect_attrs(&e)?;
+                let artwork_key = if artwork.is_some() { tracker.enter(&tag, &attrs, true) } else { None };
                 apply_element_attrs(&plan, &mut attrs, slot.as_deref(), color_id.as_deref(), elem_id.as_deref());
+                if let Some(visible) =
+                    artwork_key.as_ref().and_then(|key| artwork.as_ref()?.mapping.get(key)).and_then(|layer| plan.visibility_by_target.get(layer))
+                {
+                    crate::artwork_layers::set_visibility(&mut attrs, *visible);
+                }
 
                 if tag == "text"
                     && let Some(sl) = slot.as_deref()
@@ -348,7 +360,13 @@ fn apply_base_edits(base_svg: &str, ops: &[EditOp]) -> Result<String, SvgEditErr
             Ok(Event::Empty(e)) => {
                 let tag = e.name().as_ref().to_string();
                 let (mut attrs, slot, color_id, elem_id) = collect_attrs(&e)?;
+                let artwork_key = if artwork.is_some() { tracker.enter(&tag, &attrs, false) } else { None };
                 apply_element_attrs(&plan, &mut attrs, slot.as_deref(), color_id.as_deref(), elem_id.as_deref());
+                if let Some(visible) =
+                    artwork_key.as_ref().and_then(|key| artwork.as_ref()?.mapping.get(key)).and_then(|layer| plan.visibility_by_target.get(layer))
+                {
+                    crate::artwork_layers::set_visibility(&mut attrs, *visible);
+                }
                 let empty = rebuild_start(&tag, &attrs);
                 writer.write_event(Event::Empty(empty)).map_err(|err| SvgEditError::Xml(err.to_string()))?;
             }
@@ -365,6 +383,9 @@ fn apply_base_edits(base_svg: &str, ops: &[EditOp]) -> Result<String, SvgEditErr
                 writer.write_event(Event::Text(t)).map_err(|err| SvgEditError::Xml(err.to_string()))?;
             }
             Ok(Event::End(e)) => {
+                if artwork.is_some() {
+                    tracker.leave();
+                }
                 if let Some(active) = active_text.as_ref()
                     && active.depth == depth
                 {
@@ -453,7 +474,9 @@ fn apply_element_attrs(plan: &EditPlan, attrs: &mut AttrList, slot: Option<&str>
         .or_else(|| elem_id.filter(|id| plan.visibility_by_target.contains_key(*id) || plan.transform_by_target.contains_key(*id)));
 
     if let Some(target) = target_key {
-        if let Some(&visible) = plan.visibility_by_target.get(target) {
+        if let Some(&visible) = plan.visibility_by_target.get(target)
+            && !target.starts_with(crate::artwork_layers::PREFIX)
+        {
             if visible {
                 attrs.retain(|(k, _)| k != "display" && k != "visibility");
             } else {
