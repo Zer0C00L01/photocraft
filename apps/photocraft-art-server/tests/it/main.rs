@@ -412,3 +412,82 @@ async fn recv_json(ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite
         other => panic!("expected text JSON frame, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn artwork_visibility_reaches_websocket_preview_and_print_exports() {
+    let (addr, _state) = spawn_test_server(Config::for_test("api-secret-artwork")).await;
+    let client = reqwest::Client::new();
+    let base = format!("http://{addr}");
+    let created: CreateSessionResponse = client
+        .post(format!("{base}/v1/sessions"))
+        .bearer_auth("api-secret-artwork")
+        .json(&json!({
+            "design_id": "J4-1665",
+            "customer_session_id": "cust-artwork",
+            "svg": SAMPLE_EDITABLE_SVG,
+            "print_width_in": 1.0,
+            "print_height_in": 1.0
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(created.artwork_layers.len(), 2);
+    let target = "artwork:color:#ffae60";
+    assert!(created.artwork_layers.iter().any(|l| l.id == target));
+
+    let ws_url = format!("ws://{addr}/v1/sessions/{}/ws?token={}", created.session_id, created.ws_token);
+    let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
+    let _initial_state = recv_json(&mut ws).await;
+    let initial_preview = recv_json(&mut ws).await;
+
+    let steps = [
+        (json!({"op":"set_visibility","target":target,"visible":false}), true),
+        (json!({"op":"undo"}), false),
+        (json!({"op":"redo"}), true),
+        (json!({"op":"reset"}), false),
+        (json!({"op":"set_visibility","target":target,"visible":false}), true),
+    ];
+    for (step, hidden) in steps {
+        ws.send(WsMsg::Text(step.to_string().into())).await.unwrap();
+        let state = loop {
+            let frame = recv_json(&mut ws).await;
+            if frame["type"] == "state" {
+                break frame;
+            }
+        };
+        let preview = loop {
+            let frame = recv_json(&mut ws).await;
+            if frame["type"] == "preview" && frame["revision"] == state["revision"] {
+                break frame;
+            }
+        };
+        assert_eq!(preview["data_base64"] == initial_preview["data_base64"], !hidden);
+
+        let exported: ExportResponse = client
+            .post(format!("{base}/v1/sessions/{}/export", created.session_id))
+            .bearer_auth(&created.ws_token)
+            .json(&json!({"formats":["svg_print","png_300dpi"],"print_width_in":1.0,"print_height_in":1.0}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let svg = STANDARD.decode(exported.artifacts["svg_print"].data_base64.as_deref().unwrap()).unwrap();
+        let svg = String::from_utf8(svg).unwrap();
+        assert_eq!(svg.contains("display=\"none\""), hidden);
+        assert!(svg.contains(">SPORTS</tspan>"));
+        let png = STANDARD.decode(exported.artifacts["png_300dpi"].data_base64.as_deref().unwrap()).unwrap();
+        let mut reader = png::Decoder::new(Cursor::new(png)).read_info().unwrap();
+        let mut data = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut data).unwrap();
+        let channels = info.color_type.samples();
+        let has_orange =
+            data[..info.buffer_size()].chunks_exact(channels).any(|p| p[0] > 240 && p[1] > 140 && p[1] < 200 && p[2] < 130 && (channels < 4 || p[3] > 200));
+        assert_eq!(has_orange, !hidden);
+    }
+    let _ = ws.close(None).await;
+}
