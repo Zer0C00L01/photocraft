@@ -1,0 +1,51 @@
+[package]
+name = "photocraft-art-server"
+description = "Headless PhotoCraft HTTP + WebSocket backend for customer Art Studio editing and 300 DPI / DTF print exports"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "photocraft_art_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "photocraft-art-server"
+path = "src/main.rs"
+
+[dependencies]
+photocraft-doc = { workspace = true }
+photocraft-engine = { workspace = true }
+photocraft-io = { workspace = true }
+photocraft-text = { workspace = true }
+
+axum = { version = "0.8", features = ["ws", "macros"] }
+base64 = "0.22"
+chrono = { workspace = true, features = ["clock", "serde"] }
+futures-util = "0.3"
+hmac = "0.12"
+png = "0.18"
+quick-xml = "0.42"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+resvg = "0.48"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = "0.10"
+thiserror = { workspace = true }
+tiny-skia = "0.12"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "limit", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+usvg = "0.48"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+tiff = "0.11"
+tokio-tungstenite = "0.26"

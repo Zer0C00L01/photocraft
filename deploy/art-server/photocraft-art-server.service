@@ -1,0 +1,25 @@
+[Unit]
+Description=PhotoCraft Headless Art Studio Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=photocraft
+Group=photocraft
+EnvironmentFile=/etc/photocraft-art-server/env
+ExecStart=/usr/local/bin/photocraft-art-server
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+LimitNOFILE=65536
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/opt/photocraft-art-server/fonts
+
+[Install]
+WantedBy=multi-user.target
